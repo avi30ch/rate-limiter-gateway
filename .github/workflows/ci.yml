@@ -1,0 +1,110 @@
+name: ci
+
+on:
+  push:
+    branches: [main, "cursor/**"]
+  pull_request:
+
+jobs:
+  gateway:
+    runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    defaults:
+      run:
+        working-directory: gateway
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
+          cache-dependency-path: gateway/go.sum
+      - name: Lint
+        uses: golangci/golangci-lint-action@v6
+        with:
+          version: v1.64.8
+          working-directory: gateway
+      - name: Test
+        env:
+          REDIS_ADDR: localhost:6379
+        run: go test ./... -race -count=1
+
+  control-plane:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ratelimit
+          POSTGRES_PASSWORD: ratelimit
+          POSTGRES_DB: ratelimit_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ratelimit -d ratelimit_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    defaults:
+      run:
+        working-directory: control-plane
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: control-plane/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - name: Test
+        env:
+          DATABASE_URL: postgres://ratelimit:ratelimit@localhost:5432/ratelimit_test
+          REDIS_URL: redis://localhost:6379
+        run: npm test
+
+  compose-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start stack
+        run: docker compose up --build -d
+      - name: Wait for gateway
+        run: |
+          for i in $(seq 1 60); do
+            if curl -fsS http://localhost:8080/readyz && curl -fsS http://localhost:8090/readyz; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker compose logs
+          exit 1
+      - name: Demo request
+        run: |
+          curl -fsS http://localhost:8080/hello -H "X-API-Key: demo-api-key" | grep -q '"service": "echo"'
+          curl -fsS http://localhost:8090/v1/tenants -H "X-Admin-Key: local-admin-key" | grep -q '"name":"demo"'
+          curl -fsS http://localhost:8090/openapi.yaml | grep -q "Control Plane REST API"
+      - name: Dump logs on failure
+        if: failure()
+        run: docker compose logs
+      - name: Tear down
+        if: always()
+        run: docker compose down -v
