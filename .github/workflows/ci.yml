@@ -99,8 +99,12 @@ jobs:
           exit 1
       - name: Demo request
         run: |
-          curl -fsS http://localhost:8080/hello -H "X-API-Key: demo-api-key" | grep -q '"service": "echo"'
-          curl -fsS http://localhost:8090/v1/tenants -H "X-Admin-Key: local-admin-key" | grep -q '"name":"demo"'
+          gateway_body=$(curl -fsS http://localhost:8080/hello -H "X-API-Key: demo-api-key")
+          echo "$gateway_body"
+          echo "$gateway_body" | grep -q '"service":"echo"'
+          tenants_body=$(curl -fsS http://localhost:8090/v1/tenants -H "X-Admin-Key: local-admin-key")
+          echo "$tenants_body"
+          echo "$tenants_body" | grep -q '"name":"demo"'
           curl -fsS http://localhost:8090/openapi.yaml | grep -q "Control Plane REST API"
       - name: Dump logs on failure
         if: failure()
