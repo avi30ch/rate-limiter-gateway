@@ -1,0 +1,500 @@
+openapi: 3.0.3
+info:
+  title: Rate Limiter Control Plane REST API
+  version: 1.0.0
+  description: |
+    Versioned REST API for tenants, API keys, rate-limit policies, and live usage metrics.
+    All business routes live under `/v1` and return JSON. Errors use a consistent envelope.
+servers:
+  - url: http://localhost:8090
+    description: Local docker compose
+security:
+  - AdminApiKey: []
+  - BearerAdmin: []
+tags:
+  - name: Tenants
+  - name: API Keys
+  - name: Policies
+  - name: Metrics
+paths:
+  /healthz:
+    get:
+      security: []
+      summary: Liveness probe
+      responses:
+        "200":
+          description: Service is up
+  /readyz:
+    get:
+      security: []
+      summary: Readiness probe
+      responses:
+        "200":
+          description: Postgres and Redis are reachable
+        "503":
+          description: A dependency is unavailable
+  /v1/tenants:
+    get:
+      tags: [Tenants]
+      summary: List tenants
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Paginated tenant list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TenantList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    post:
+      tags: [Tenants]
+      summary: Create a tenant
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TenantCreate"
+      responses:
+        "201":
+          description: Tenant created
+          headers:
+            Location:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TenantResponse"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /v1/tenants/{tenantId}:
+    parameters:
+      - $ref: "#/components/parameters/TenantId"
+    get:
+      tags: [Tenants]
+      summary: Get a tenant
+      responses:
+        "200":
+          description: Tenant
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TenantResponse"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      tags: [Tenants]
+      summary: Update a tenant
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TenantPatch"
+      responses:
+        "200":
+          description: Updated tenant
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TenantResponse"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      tags: [Tenants]
+      summary: Delete a tenant
+      responses:
+        "204":
+          description: Tenant deleted
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /v1/tenants/{tenantId}/api-keys:
+    parameters:
+      - $ref: "#/components/parameters/TenantId"
+    get:
+      tags: [API Keys]
+      summary: List API keys for a tenant
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Paginated API key list. Secrets are never returned here.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiKeyList"
+    post:
+      tags: [API Keys]
+      summary: Create an API key
+      description: The plaintext secret is returned once in this response.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+      responses:
+        "201":
+          description: API key created
+          headers:
+            Location:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiKeySecretResponse"
+  /v1/tenants/{tenantId}/api-keys/{keyId}:
+    parameters:
+      - $ref: "#/components/parameters/TenantId"
+      - $ref: "#/components/parameters/KeyId"
+    get:
+      tags: [API Keys]
+      summary: Get API key metadata
+      responses:
+        "200":
+          description: API key metadata
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiKeyResponse"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      tags: [API Keys]
+      summary: Revoke an API key
+      responses:
+        "200":
+          description: API key revoked
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiKeyResponse"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /v1/tenants/{tenantId}/api-keys/{keyId}/rotate:
+    post:
+      tags: [API Keys]
+      summary: Rotate an API key
+      description: Revokes the current key and returns a replacement secret once.
+      parameters:
+        - $ref: "#/components/parameters/TenantId"
+        - $ref: "#/components/parameters/KeyId"
+      responses:
+        "201":
+          description: Replacement key created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiKeySecretResponse"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /v1/policies:
+    get:
+      tags: [Policies]
+      summary: List rate-limit policies
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Paginated policy list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PolicyList"
+  /v1/policies/{tenantId}:
+    parameters:
+      - $ref: "#/components/parameters/TenantId"
+    get:
+      tags: [Policies]
+      summary: Get the policy for a tenant
+      responses:
+        "200":
+          description: Policy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PolicyResponse"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    put:
+      tags: [Policies]
+      summary: Replace the policy for a tenant
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Policy"
+      responses:
+        "200":
+          description: Policy replaced and published to the gateway
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PolicyResponse"
+  /v1/tenants/{tenantId}/metrics:
+    get:
+      tags: [Metrics]
+      summary: Get live usage metrics for a tenant
+      parameters:
+        - $ref: "#/components/parameters/TenantId"
+      responses:
+        "200":
+          description: Request counters collected by the gateway
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MetricsResponse"
+components:
+  securitySchemes:
+    AdminApiKey:
+      type: apiKey
+      in: header
+      name: X-Admin-Key
+    BearerAdmin:
+      type: http
+      scheme: bearer
+  parameters:
+    TenantId:
+      name: tenantId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    KeyId:
+      name: keyId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    Limit:
+      name: limit
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+    Cursor:
+      name: cursor
+      in: query
+      schema:
+        type: string
+      description: Opaque cursor from pagination.next_cursor
+  responses:
+    Unauthorized:
+      description: Missing or invalid admin credentials
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    InvalidRequest:
+      description: Request validation failed
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Conflict:
+      description: Resource conflict
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum: [unauthorized, invalid_request, not_found, conflict, internal_error]
+            message:
+              type: string
+            details:
+              type: object
+    Pagination:
+      type: object
+      properties:
+        limit:
+          type: integer
+        next_cursor:
+          type: string
+          nullable: true
+    Tenant:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        upstream_url:
+          type: string
+        enabled:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    TenantCreate:
+      type: object
+      required: [name, upstream_url]
+      properties:
+        name:
+          type: string
+        upstream_url:
+          type: string
+        enabled:
+          type: boolean
+        policy:
+          $ref: "#/components/schemas/Policy"
+    TenantPatch:
+      type: object
+      properties:
+        name:
+          type: string
+        upstream_url:
+          type: string
+        enabled:
+          type: boolean
+    TenantResponse:
+      type: object
+      properties:
+        data:
+          $ref: "#/components/schemas/Tenant"
+    TenantList:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/Tenant"
+        pagination:
+          $ref: "#/components/schemas/Pagination"
+    Policy:
+      type: object
+      required: [algorithm, limit, window_seconds, burst, refill_rate]
+      properties:
+        algorithm:
+          type: string
+          enum: [token_bucket, sliding_window]
+        limit:
+          type: integer
+        window_seconds:
+          type: integer
+        burst:
+          type: integer
+        refill_rate:
+          type: number
+    PolicyResponse:
+      type: object
+      properties:
+        data:
+          allOf:
+            - $ref: "#/components/schemas/Policy"
+            - type: object
+              properties:
+                tenant_id:
+                  type: string
+                  format: uuid
+                updated_at:
+                  type: string
+                  format: date-time
+    PolicyList:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/Policy"
+        pagination:
+          $ref: "#/components/schemas/Pagination"
+    ApiKey:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        tenant_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        prefix:
+          type: string
+        status:
+          type: string
+          enum: [active, revoked]
+        created_at:
+          type: string
+          format: date-time
+        revoked_at:
+          type: string
+          format: date-time
+          nullable: true
+    ApiKeySecret:
+      allOf:
+        - $ref: "#/components/schemas/ApiKey"
+        - type: object
+          properties:
+            secret:
+              type: string
+              description: Plaintext key, returned only at creation or rotation
+    ApiKeyResponse:
+      type: object
+      properties:
+        data:
+          $ref: "#/components/schemas/ApiKey"
+    ApiKeySecretResponse:
+      type: object
+      properties:
+        data:
+          $ref: "#/components/schemas/ApiKeySecret"
+    ApiKeyList:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/ApiKey"
+        pagination:
+          $ref: "#/components/schemas/Pagination"
+    MetricsResponse:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            tenant_id:
+              type: string
+            requests:
+              type: integer
+            allowed:
+              type: integer
+            limited:
+              type: integer
