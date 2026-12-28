@@ -112,3 +112,30 @@ jobs:
       - name: Tear down
         if: always()
         run: docker compose down -v
+
+  kind-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install kind and kubectl
+        run: |
+          curl -fsSL -o /tmp/kind https://kind.sigs.k8s.io/dl/v0.27.0/kind-linux-amd64
+          chmod +x /tmp/kind
+          sudo mv /tmp/kind /usr/local/bin/kind
+          curl -fsSL -o /tmp/kubectl "https://dl.k8s.io/release/v1.32.2/bin/linux/amd64/kubectl"
+          chmod +x /tmp/kubectl
+          sudo mv /tmp/kubectl /usr/local/bin/kubectl
+      - name: Create cluster and deploy
+        run: ./scripts/kind-up.sh
+      - name: Smoke test gateway
+        run: ./scripts/k8s-smoke.sh
+      - name: Dump cluster state on failure
+        if: failure()
+        run: |
+          kubectl -n rate-limiter get pods,svc,hpa
+          kubectl -n rate-limiter describe pods
+          kubectl -n rate-limiter logs deploy/gateway --tail=100 || true
+          kubectl -n rate-limiter logs deploy/control-plane --tail=100 || true
+      - name: Delete cluster
+        if: always()
+        run: kind delete cluster --name rate-limiter

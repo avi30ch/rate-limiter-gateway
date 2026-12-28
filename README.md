@@ -7,7 +7,7 @@ A small production-style stack for putting per-tenant rate limits in front of HT
 - **Redis** stores limiter state, hashed keys, and policy cache entries, and fans out policy changes over pub/sub.
 - **Postgres** is the source of truth for control-plane config.
 
-`docker compose up` starts Redis, Postgres, the control plane, the gateway, and a sample echo upstream.
+The stack runs on Kubernetes. Docker Compose is still available as a quick local option.
 
 ## Architecture
 
@@ -55,7 +55,38 @@ Trade-offs: approximate at window boundaries, two keys per tenant, and `Retry-Af
 
 Policies are selected per tenant through the REST API (`algorithm`: `token_bucket` or `sliding_window`).
 
-## Run locally
+## Run on Kubernetes
+
+Requirements: Docker, [kind](https://kind.sigs.k8s.io/), and `kubectl`.
+
+```bash
+make kind-up
+make kind-smoke
+```
+
+`make kind-up` creates a kind cluster, builds the gateway, control plane, and echo images, loads them into the cluster, applies `k8s/overlays/local`, and waits for rollouts. The kind config uses nftables kube-proxy so ClusterIP routing works on kernels that omit the `xt_statistic` iptables match. The local overlay publishes:
+
+| Service | URL |
+| --- | --- |
+| Gateway | http://localhost:8080 |
+| Control plane REST API | http://localhost:8090 |
+
+Manifests live under `k8s/`:
+
+- `k8s/base` — Namespace, Deployments, Services, ConfigMap, Secret, probes, resource requests/limits, and a gateway HorizontalPodAutoscaler
+- `k8s/overlays/local` — kind-friendly NodePorts and local image tags
+
+```bash
+kubectl apply -k k8s/overlays/local
+```
+
+Postgres is included because the control plane stores tenants, hashed API keys, and policies there. Redis still holds limiter state and policy pub/sub.
+
+The gateway HPA scales on CPU between 2 and 6 replicas. kind does not ship metrics-server, so the HPA object is created even if scaling stays idle until metrics are installed.
+
+Tear the cluster down with `make kind-down`.
+
+## Run locally with Docker Compose
 
 Requirements: Docker Compose.
 
@@ -88,6 +119,9 @@ Useful Make targets:
 ```bash
 make up        # docker compose up --build -d
 make down
+make kind-up   # kind cluster + kubectl apply -k k8s/overlays/local
+make kind-smoke
+make kind-down
 make test
 make lint
 make demo
@@ -217,7 +251,7 @@ cd gateway && REDIS_ADDR=localhost:6379 go test ./... -race
 cd control-plane && DATABASE_URL=postgres://ratelimit:ratelimit@127.0.0.1:5432/ratelimit_test npm test
 ```
 
-GitHub Actions runs lint and tests for both services, then a compose smoke test.
+GitHub Actions runs lint and tests for both services, a compose smoke test, and a kind deploy that checks a valid API key and an over-limit `429`.
 
 ## Benchmarks
 
@@ -248,6 +282,7 @@ These numbers include Docker Desktop-style localhost hops, JSON access logs, Red
 gateway/          Go reverse proxy and Redis limiters
 control-plane/    TypeScript REST API, OpenAPI spec, SQL migrations
 echo/             Sample upstream
-scripts/          Demo and load-test helpers
+scripts/          Demo, load-test, and kind helpers
+k8s/              Kustomize manifests for Kubernetes
 docker-compose.yml
 ```

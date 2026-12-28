@@ -1,4 +1,4 @@
-.PHONY: up down logs test lint gateway-test control-test bench seed demo
+.PHONY: up down logs test lint gateway-test control-test bench seed demo kind-up kind-smoke kind-down
 
 COMPOSE ?= docker compose
 
@@ -30,3 +30,12 @@ demo: up seed
 
 bench:
 	./scripts/bench.sh
+
+kind-up:
+	./scripts/kind-up.sh
+
+kind-smoke:
+	./scripts/k8s-smoke.sh
+
+kind-down:
+	kind delete cluster --name $${KIND_CLUSTER_NAME:-rate-limiter}
